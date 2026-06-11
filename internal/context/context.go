@@ -208,9 +208,22 @@ func TrimChannel(fleetDir, channelName string, keep int) error {
 	return saveUnlocked(fleetDir, ctx)
 }
 
+// ResolveChannelName returns the name a channel will be stored under when
+// created with the given requested name and members. Two-member channels are
+// auto-named dm-[member1]-[member2]; otherwise the requested name is used
+// as-is. Callers that embed a channel name elsewhere (e.g. in agent prompts)
+// must use this resolved name, not the requested one.
+func ResolveChannelName(name string, members []string) string {
+	if len(members) == 2 {
+		return fmt.Sprintf("dm-[%s]-[%s]", members[0], members[1])
+	}
+	return name
+}
+
 // CreateChannel creates a new named channel with fixed membership.
 // For 2-member channels, the name is auto-set to dm-[member1]-[member2] and
-// the provided name is ignored. Returns the resolved channel name.
+// the provided name is ignored (see ResolveChannelName). Returns the resolved
+// channel name.
 func CreateChannel(fleetDir, name, description string, members []string) (string, error) {
 	if len(members) < 2 {
 		return "", fmt.Errorf("channel requires at least 2 members")
@@ -221,10 +234,7 @@ func CreateChannel(fleetDir, name, description string, members []string) (string
 		}
 	}
 
-	// Auto-name DM channels
-	if len(members) == 2 {
-		name = fmt.Sprintf("dm-[%s]-[%s]", members[0], members[1])
-	}
+	name = ResolveChannelName(name, members)
 
 	lf, err := acquireLock(fleetDir)
 	if err != nil {
