@@ -724,8 +724,57 @@ func TestLaunchCurrent_AppendsConsensusSuffix(t *testing.T) {
 	if !strings.Contains(got, "Squadron Consensus Protocol (UNIVERSAL)") {
 		t.Error("universal suffix missing")
 	}
-	if !strings.Contains(got, "squadron-alpha") {
-		t.Error("channel name missing")
+	// A 2-member channel is auto-renamed to dm-[a]-[b] at creation, so the
+	// prompt must reference that name — squadron-alpha would not exist.
+	if !strings.Contains(got, "dm-[a]-[b]") {
+		t.Error("channel name missing (expected the dm-[a]-[b] auto-name for a 2-agent squadron)")
+	}
+	if strings.Contains(got, "channel-send squadron-alpha") || strings.Contains(got, "channel-read squadron-alpha") {
+		t.Error("prompt references the non-existent squadron-alpha channel")
+	}
+}
+
+func TestLaunchCurrent_SuffixUsesCreatedChannelName(t *testing.T) {
+	f := &fleet.Fleet{}
+	m := newSquadronLaunchModel(f, false)
+	m.squadronName = "alpha"
+	m.consensusType = "universal"
+	m.baseBranch = "main"
+	m.squadronChannelName = "dm-[a]-[b]" // as captured from CreateChannel
+	m.prompts = []LaunchItem{
+		{AgentName: "a", Branch: "squadron/alpha/a", Prompt: "do a"},
+		{AgentName: "b", Branch: "squadron/alpha/b", Prompt: "do b"},
+	}
+
+	got := m.applySquadronSuffixes("a", "ORIGINAL")
+
+	if !strings.Contains(got, "channel-send dm-[a]-[b]") {
+		t.Error("suffix should send to the channel captured at creation time")
+	}
+	if strings.Contains(got, "channel-send squadron-alpha") {
+		t.Error("suffix should not re-derive the squadron-alpha channel name")
+	}
+}
+
+func TestLaunchCurrent_ThreeAgentSquadronKeepsSquadronChannel(t *testing.T) {
+	f := &fleet.Fleet{}
+	m := newSquadronLaunchModel(f, false)
+	m.squadronName = "alpha"
+	m.consensusType = "universal"
+	m.baseBranch = "main"
+	m.prompts = []LaunchItem{
+		{AgentName: "a", Branch: "squadron/alpha/a", Prompt: "do a"},
+		{AgentName: "b", Branch: "squadron/alpha/b", Prompt: "do b"},
+		{AgentName: "c", Branch: "squadron/alpha/c", Prompt: "do c"},
+	}
+
+	got := m.applySquadronSuffixes("a", "ORIGINAL")
+
+	if !strings.Contains(got, "channel-send squadron-alpha") {
+		t.Error("3-agent squadron should keep the squadron-alpha channel name")
+	}
+	if strings.Contains(got, "dm-[") {
+		t.Error("3-agent squadron should not use a dm- channel name")
 	}
 }
 

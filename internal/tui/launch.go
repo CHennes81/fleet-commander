@@ -95,6 +95,7 @@ type LaunchModel struct {
 	autoPR                 bool
 	baseBranch             string
 	squadronChannelCreated bool
+	squadronChannelName    string // channel name as actually created (2-member channels are auto-renamed to dm-[a]-[b])
 	personas               map[string]string // agent name -> persona key
 
 	// Debug logger
@@ -356,16 +357,24 @@ func (m LaunchModel) launchCurrent() (tea.Model, tea.Cmd) {
 			m.log.Log("Squadron merge master selected: %s", m.mergeMaster)
 		}
 
-		channelName := "squadron-" + m.squadronName
+		// CreateChannel may store the channel under a different name than
+		// requested (2-member channels are auto-renamed to dm-[a]-[b]), so
+		// capture the resolved name for prompt assembly.
+		requestedChannel := "squadron-" + m.squadronName
 		description := fmt.Sprintf("Squadron %s (%s)", m.squadronName, m.consensusType)
-		if _, err := fleetctx.CreateChannel(m.fleet.FleetDir, channelName, description, agentNames); err != nil {
+		resolved, err := fleetctx.CreateChannel(m.fleet.FleetDir, requestedChannel, description, agentNames)
+		if err != nil {
 			if !strings.Contains(err.Error(), "already exists") {
 				m.log.Log("ERROR: squadron channel create failed: %v", err)
 				return m, tea.Quit
 			}
+			// Channel left over from a previous launch — resolve the name it
+			// was stored under.
+			resolved = fleetctx.ResolveChannelName(requestedChannel, agentNames)
 		} else {
-			m.log.Log("Squadron channel created: %s", channelName)
+			m.log.Log("Squadron channel created: %s", resolved)
 		}
+		m.squadronChannelName = resolved
 		m.squadronChannelCreated = true
 	}
 
@@ -528,14 +537,22 @@ func (m LaunchModel) applySquadronSuffixes(agentName, basePrompt string) string 
 		agentNames = append(agentNames, p.AgentName)
 	}
 
+	// The channel name is captured when the channel is created in
+	// launchCurrent; fall back to resolving it for callers that haven't
+	// created the channel yet.
+	channelName := m.squadronChannelName
+	if channelName == "" {
+		channelName = fleetctx.ResolveChannelName("squadron-"+m.squadronName, agentNames)
+	}
+
 	result := basePrompt
 
 	switch m.consensusType {
 	case "universal", "review_master", "none":
 		if m.consensusType == "review_master" && agentName == m.reviewMaster {
-			result += "\n" + squadron.BuildReviewMasterReviewerSuffix(m.squadronName, agentNames, m.baseBranch)
+			result += "\n" + squadron.BuildReviewMasterReviewerSuffix(m.squadronName, channelName, agentNames, m.baseBranch)
 		} else {
-			if suffix := squadron.BuildConsensusSuffix(m.consensusType, m.squadronName, agentNames, m.reviewMaster, m.baseBranch); suffix != "" {
+			if suffix := squadron.BuildConsensusSuffix(m.consensusType, m.squadronName, channelName, agentNames, m.reviewMaster, m.baseBranch); suffix != "" {
 				result += "\n" + suffix
 			}
 		}
@@ -544,7 +561,7 @@ func (m LaunchModel) applySquadronSuffixes(agentName, basePrompt string) string 
 	// When consensus is "none" but auto-merge is enabled, non-merger agents
 	// still need to poll for MERGE_COMPLETE/MERGE_FAILED.
 	if m.consensusType == "none" && m.autoMerge && m.mergeMaster != "" && agentName != m.mergeMaster {
-		result += "\n" + squadron.BuildNoConsensusAutoMergeSuffix(m.squadronName)
+		result += "\n" + squadron.BuildNoConsensusAutoMergeSuffix(m.squadronName, channelName)
 	}
 
 	if m.autoMerge && agentName == m.mergeMaster && m.mergeMaster != "" {
@@ -552,7 +569,7 @@ func (m LaunchModel) applySquadronSuffixes(agentName, basePrompt string) string 
 		for _, p := range m.prompts {
 			agentBranches = append(agentBranches, squadron.AgentBranch{Name: p.AgentName, Branch: p.Branch})
 		}
-		result += "\n" + squadron.BuildMergerSuffix(m.squadronName, m.baseBranch, agentBranches, m.autoPR)
+		result += "\n" + squadron.BuildMergerSuffix(m.squadronName, channelName, m.baseBranch, agentBranches, m.autoPR)
 	} else if m.autoMerge && m.autoPR && m.mergeMaster != "" && agentName != m.mergeMaster {
 		result += "\n" + squadron.BuildNoPRForNonMergerSuffix(m.squadronName)
 	}
